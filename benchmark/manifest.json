@@ -1,0 +1,80 @@
+{
+  "_about": "Benchmark documents: where to get each one, its SHA-256 (so everyone gets the identical file) and the pages used. Run: python benchmark/build.py",
+  "documents": [
+    {
+      "file": "manual_prusa_mini.pdf",
+      "type": "manual",
+      "title": "Original Prusa MINI+ user manual",
+      "url": "https://www.prusa3d.com/downloads/manual/prusa3d_manual_mini_en.pdf",
+      "sha256": "1e892e8ad6fafab837fa0619601777e11c00f07ce165741769dd0c292bd9486e",
+      "pages": "all",
+      "license": "Prusa Research; downloaded, not redistributed"
+    },
+    {
+      "file": "guideline_nist_csf2.pdf",
+      "type": "guideline",
+      "title": "NIST Cybersecurity Framework (CSF) 2.0",
+      "url": "https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf",
+      "sha256": "3c31f46fee98cac0c4323453e5109291a213b4de7fef8c058af9bf67f717433c",
+      "pages": "all",
+      "license": "US government work, public domain"
+    },
+    {
+      "file": "law_model_tenancy_act.pdf",
+      "type": "law",
+      "title": "Model Tenancy Act (India), draft text",
+      "url": "https://livelaw.in/pdf_upload/model-tenancy-act-394449.pdf",
+      "sha256": "d408b32be6e0167abb259330cbc3cb55addda48e953a69188398a0eb5fda98a9",
+      "pages": "all",
+      "license": "Government text; downloaded, not redistributed"
+    },
+    {
+      "file": "policy_sacramento_handbook.pdf",
+      "type": "policy",
+      "title": "City of Sacramento Employee Handbook",
+      "url": "https://www.cityofsacramento.gov/content/dam/portal/city-government/policies-procedures/EmployeeHandbook.pdf",
+      "sha256": "26a61e1eed15cd8611cdd4ec3ebb2e2237d44ec963e2cc75c4738054829f7d8a",
+      "pages": "all",
+      "license": "Public government document; downloaded, not redistributed"
+    },
+    {
+      "file": "study_python_functions.pdf",
+      "type": "study",
+      "title": "OpenStax Introduction to Python Programming, Chapter 6: Functions",
+      "url": "https://assets.openstax.org/oscms-prodcms/media/documents/Introduction_to_Python_Programming-WEB.pdf",
+      "sha256": "e1298e4fcfe541a8fc3bb786c5756d3d2be8e6ffc07997f1bc1e0ac270be383d",
+      "pages": "147-174",
+      "license": "OpenStax, CC BY-NC-SA 4.0 (per the PDF)"
+    },
+    {
+      "file": "paper_ragas.pdf",
+      "type": "paper",
+      "title": "Ragas: Automated Evaluation of Retrieval Augmented Generation (arXiv 2309.15217)",
+      "url": "https://arxiv.org/pdf/2309.15217",
+      "sha256": "6c24762a3f277fd120ed1adf34b01420ecf92f18ff6d1b5435fa0a09cb804ecb",
+      "pages": "all",
+      "license": "CC BY 4.0"
+    },
+    {
+      "file": "tables_irs_p15b.pdf",
+      "type": "tables",
+      "title": "IRS Publication 15-B (2026), pages with Tables 2-1, 2-2 and 3-1",
+      "url": "https://www.irs.gov/pub/irs-pdf/p15b.pdf",
+      "sha256": "a0af8513d6f45e65620bfd3eaa564cde7a6912781b9cb1c5b03dcd77b639ec46",
+      "pages": "5-7,16,29-30",
+      "license": "US government work, public domain"
+    },
+    {
+      "file": "career_job_description.pdf",
+      "type": "career",
+      "title": "Job description (fictional, written for this benchmark)",
+      "source_text": "synthetic/job_description.txt"
+    },
+    {
+      "file": "career_resume.pdf",
+      "type": "career",
+      "title": "Resume (fictional person, written for this benchmark)",
+      "source_text": "synthetic/resume.txt"
+    }
+  ]
+}

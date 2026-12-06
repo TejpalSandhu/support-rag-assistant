@@ -1,0 +1,35 @@
+# Meera Iyer (Fictional) - Resume
+
+This resume belongs to a fictional person. It was written as a test document for a retrieval benchmark.
+
+Email: meera.iyer@example.com | Phone: +91 90000 00000 | Pune, India
+
+# Education
+B.Tech in Computer Engineering, Pune Institute of Technology (fictional), 2023 to 2027. CGPA 8.7 out of 10.
+Relevant courses: Data Structures, Operating Systems, Database Management Systems, Computer Networks, Machine Learning.
+
+# Experience
+Software Engineering Intern, Lumen Freight (fictional), May 2026 to July 2026.
+- Rewrote the shipment-tracking API in FastAPI, cutting the median response time from 420 ms to 95 ms.
+- Added a Redis cache for the 50 most requested routes, which reduced database load by about 60 percent.
+- Wrote 140 pytest tests and set up GitHub Actions so every pull request runs them.
+
+Teaching Assistant, Department of Computer Engineering, January 2026 to April 2026.
+- Ran weekly lab sessions on Linux shell scripting for 60 second-year students.
+
+# Projects
+StudyBuddy: a retrieval-augmented question-answering app for lecture notes. Built with LangChain, Qdrant and the Gemini API; answers include slide numbers. Deployed on Google Cloud Run.
+TrafficLens: a computer-vision model that counts vehicles at intersections, trained with PyTorch on 12,000 labelled frames; reached 91 percent counting accuracy.
+
+# Skills
+Languages: Python, Java, C++, SQL, Bash.
+Tools: Docker, Kubernetes (basics), Git, GitHub Actions, PostgreSQL, Redis, Linux.
+Cloud: Google Cloud (Cloud Run, Cloud Storage), AWS (EC2, S3).
+
+# Certifications and achievements
+- Google Cloud Associate Cloud Engineer, certified in March 2026.
+- Second place out of 210 teams at the Smart India Hackathon 2025, in the logistics track.
+- Contributor to the open-source library httpx: fixed a timeout bug in pull request 3104.
+
+# Languages
+English (fluent), Hindi (fluent), Tamil (native), German (beginner, A2).

@@ -1,14 +1,113 @@
 # Experiment log
 
 Each entry: what changed, the numbers before and after, and the decision.
-Retrieval is measured with `python evaluate.py` on the 28 answerable
-questions in `eval_questions.json` (hit@k = right page in the top k;
-MRR = average of 1/rank of the first right page).
 
-> With 28 questions, one question is worth about 3.6 percentage points.
+**Entries 1 and later are the current benchmark** (`benchmark/`): 9 documents of
+8 types and 87 labelled questions, measured with `python benchmark/run.py`.
+A question counts as found only if the retrieved chunk contains the evidence
+quote (stricter than "right page"). **Entries marked "manuals"** are older:
+they used 28 questions about two 3D-printer manuals and a page-level check.
+
+> With 69 answerable questions, one question is about 1.5 percentage points.
 > Differences of one or two questions are within noise.
 
 ---
+
+## B1. New benchmark and vector-search baseline (2026-12-06)
+
+Documents: a printer manual, the NIST Cybersecurity Framework, India's Model
+Tenancy Act, a city employee handbook, a Python textbook chapter, the Ragas
+paper (two columns), IRS tax tables, and a job description and resume written
+for the benchmark. All 9 are searched together, like a user's library.
+
+| | hit@1 | hit@3 | hit@5 | MRR@10 |
+|---|---:|---:|---:|---:|
+| vector search (baseline) | 48% | 84% | 94% | 0.67 |
+
+Weakest: the NIST guideline (hit@1 12%: many near-identical framework
+paragraphs) and the Python chapter (25%: exercises crowd out definitions).
+
+## B2. Hybrid search with Reciprocal Rank Fusion: worse (2026-12-06)
+
+BM25 keyword search (own implementation) + vector search, fused with RRF.
+
+| keyword depth / weight | hit@1 | hit@3 | hit@5 | MRR |
+|---|---:|---:|---:|---:|
+| 20 / 1.0 | 48% | 77% | 84% | 0.64 |
+| 10 / 0.5 | 48% | 78% | 84% | 0.66 |
+| 5 / 0.5 | 49% | 75% | 88% | 0.66 |
+| 3 / 0.5 | 45% | 71% | 96% | 0.62 |
+
+**Why:** manual questions dropped from 100% to 38% hit@5. "Filament", "nozzle"
+and "MINI+" are rare in the library but on almost every manual page, so BM25
+was unsure (top scores 9-11, all close), yet RRF gave its weak matches a full
+vote: a chunk found by both lists at mediocre ranks beat the chunk vector
+search had ranked first. **Decision:** don't ship RRF.
+
+## B3. Score fusion: keyword search as a confidence-weighted nudge (2026-12-06)
+
+final = cosine + boost * (BM25 / best BM25 for this question), keyword top 5.
+When BM25 is unsure, every candidate gets about the same nudge; a clear
+keyword winner moves up.
+
+| boost | hit@1 | hit@3 | hit@5 | MRR |
+|---:|---:|---:|---:|---:|
+| 0.03 | 49% | 83% | 96% | 0.67 |
+| 0.05 | 46% | 81% | 91% | 0.66 |
+| 0.10 | 52% | 75% | 83% | 0.67 |
+
+## B4. Contextual retrieval, keyword half (2026-12-06)
+
+One model call per document writes a one-sentence description ("an employee
+handbook from the City of Sacramento covering..."), added to every chunk for
+keyword search. Per-chunk descriptions (Anthropic's original method) would need
+one call per chunk: ~750 calls, far beyond the free tier's ~40 a day.
+
+| boost 0.03 | hit@1 | hit@3 | hit@5 | MRR |
+|---|---:|---:|---:|---:|
+| vector only | 48% | 84% | 94% | 0.67 |
+| + keyword boost | 49% | 83% | 96% | 0.67 |
+| **+ document description** | **51%** | 83% | **96%** | **0.68** |
+
+**By question style** (vector → hybrid + description):
+
+| style | questions | hit@1 | hit@5 | MRR |
+|---|---:|---:|---:|---:|
+| direct (uses the document's words) | 25 | 56% → **68%** | 96% → 96% | 0.72 → **0.81** |
+| exact (codes, names, numbers) | 18 | 44% → 44% | 94% → **100%** | 0.65 → 0.66 |
+| paraphrase (different words) | 26 | 42% → 38% | 92% → 92% | 0.64 → 0.58 |
+
+**Findings:** keywords help exactly where theory says: shared wording and
+exact terms. They can't help paraphrases and add a little noise there. Overall
+gains are small (about 2 questions), so they are within noise on this set.
+**Decision:** ship hybrid + descriptions (boost 0.03) as the default, keep
+`RETRIEVAL=vector` as a setting, and report the per-style numbers rather than
+claiming a big overall win. The boost was picked on this same set, so a fresh
+question set would be the honest next check.
+
+**Next:** the embedding half (description inside the embedded text) needs all
+~750 chunks re-embedded; the free tier's daily embedding limit stopped it at
+134. Run `python benchmark/run.py --method contextual` after the quota resets.
+
+## B5. Refusal threshold on the new benchmark (2026-12-06)
+
+| MIN_SCORE | answerable passed | unanswerable refused before the model |
+|---:|---:|---:|
+| 0.500 | 100% | 6% |
+| **0.550** | **100%** | **50%** |
+| 0.600 | 93% | 56% |
+| 0.631 | 90% | 56% |
+| 0.650 | 83% | 67% |
+
+0.631 (tuned on the manuals) would refuse 10% of real questions on other
+documents. **Decision:** default `MIN_SCORE` is now 0.55: no answerable
+question is refused, half of the unanswerable ones are stopped without a model
+call, and the grounded prompt handles the rest.
+
+---
+
+# Earlier experiments (manuals)
+
 
 ## 1. Chunk size and overlap sweep (2026-10-16)
 

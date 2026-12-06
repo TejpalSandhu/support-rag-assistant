@@ -1,0 +1,30 @@
+# Kestrel Robotics - Machine Learning Platform Intern (Fictional)
+
+This job description is fictional. It was written as a test document for a retrieval benchmark.
+
+# About the team
+Kestrel Robotics builds warehouse robots that pick and pack orders. The ML Platform team runs the systems that train, evaluate and deploy the perception models used by more than 4,000 robots in 38 warehouses.
+
+# Location and duration
+The internship is based in Bengaluru, India, with two remote days per week. It runs for six months, from January 12 to July 10, 2027. Interns are paid a monthly stipend of INR 85,000 and receive a laptop on the first day.
+
+# What you will do
+- Build data pipelines in Python and Apache Airflow that prepare camera images for model training.
+- Add automated tests and a model-quality check to the GitLab CI pipeline, so a model that loses more than 2 percent accuracy is never deployed.
+- Package model-serving services with Docker and deploy them to a Kubernetes cluster using Helm charts.
+- Create Grafana dashboards that track inference latency and GPU utilisation, and write alert rules in Prometheus.
+- Write runbooks for the on-call engineers and present a final project to the team in week 24.
+
+# Required skills
+- Python, including writing functions, classes and unit tests with pytest.
+- SQL queries on PostgreSQL.
+- Git, including branches and merge requests.
+- Basic Linux command line.
+
+# Nice to have
+- Experience with PyTorch or ONNX Runtime.
+- Terraform or another infrastructure-as-code tool.
+- A personal project that uses a vector database or retrieval-augmented generation.
+
+# How to apply
+Send your resume and a link to your GitHub profile through the Kestrel careers page before November 30, 2026. Shortlisted candidates take a 90-minute online coding test, followed by two technical interviews and one interview with the hiring manager, Dana Okafor. Offers are sent within 10 working days of the last interview.

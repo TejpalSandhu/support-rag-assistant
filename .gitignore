@@ -11,3 +11,7 @@ study/
 Thumbs.db
 .pytest_cache/
 repomix-output.xml
+
+# benchmark: downloaded documents and cached vectors
+benchmark/pdfs/
+benchmark/.cache/

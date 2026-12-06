@@ -82,6 +82,8 @@ def services(tmp_path, fake_gemini, monkeypatch):
     # fake vectors give lower scores than Gemini, so use a test threshold
     monkeypatch.setattr(rag, "MIN_SCORE", 0.4)
     monkeypatch.setattr(rag, "BACKUP_DIR", tmp_path / "index_backup")
+    # no extra model call per upload (tests in test_contextual.py switch it on)
+    monkeypatch.setattr(rag, "CONTEXTUAL", False)
 
     collection = chromadb.PersistentClient(path=str(tmp_path / "db")).get_or_create_collection(
         name="test_docs",

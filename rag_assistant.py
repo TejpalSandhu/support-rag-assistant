@@ -21,8 +21,10 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -58,14 +60,25 @@ CHUNK_SIZE = 100       # words per chunk
 CHUNK_OVERLAP = 20     # words shared between neighbouring chunks
 TOP_K = 5              # hit@5 = 100% on the eval set (see experiments.md)
 # best-match score below which the docs don't cover the question; the model
-# isn't called. 0.631 was chosen with choose_threshold.py for the two manuals.
-# Other PDFs and broader questions score lower, so the website sets a looser
-# MIN_SCORE (0.55) and relies on the prompt to refuse what slips through.
-MIN_SCORE = float(os.getenv("MIN_SCORE") or 0.631)
+# isn't called. On the benchmark (benchmark/, 9 document types) 0.55 lets
+# every answerable question through and stops half of the unanswerable ones;
+# the prompt refuses what slips through. See experiments.md, B5.
+MIN_SCORE = float(os.getenv("MIN_SCORE") or 0.55)
 NOT_COVERED_MESSAGE = (
     "Sorry, I couldn't find anything about that in your documents, so I won't "
     "guess. Try rephrasing your question, or ask about something they cover."
 )
+
+# "hybrid" (keyword + vector search, combined) or "vector" (meaning only)
+RETRIEVAL = os.getenv("RETRIEVAL") or "hybrid"
+SEARCH_DEPTH = 20   # vector results considered before combining
+# contextual retrieval: a short description of the whole document goes in
+# front of every chunk before it's embedded and keyword-searched
+CONTEXTUAL = (os.getenv("CONTEXTUAL") or "true").lower() == "true"
+# how many of keyword search's best matches take part in the combination
+KEYWORD_DEPTH = int(os.getenv("KEYWORD_DEPTH") or 5)
+# most a keyword match can add to a chunk's cosine similarity (see hybrid_search)
+KEYWORD_BOOST = float(os.getenv("KEYWORD_BOOST") or 0.03)
 
 EMBEDDING_MODEL = "gemini-embedding-001"
 # changeable without code edits, e.g. when a model is overloaded
@@ -385,16 +398,54 @@ def one_file(owner: str, source: str) -> dict[str, Any]:
     return {"$and": [{"owner": owner}, {"source": source}]}
 
 
+def describe_document(pages: list[dict[str, Any]], client: genai.Client) -> str:
+    """One or two sentences on what a document is, from its first pages.
+
+    Used for contextual retrieval: "Push until the gears grab it" alone could
+    come from any manual; with "Original Prusa MINI+ 3D printer user manual
+    from Prusa Research..." in front, search knows which one. One model call
+    per document; if it fails, the file name is used instead.
+    """
+    source = pages[0]["source"] if pages else "this document"
+    sample = " ".join(" ".join(page["text"] for page in pages[:2]).split()[:600])
+    prompt = (
+        f"Here is the start of a document called {source}:\n\n{sample}\n\n"
+        "In one or two sentences, say what this document is: its type, who it is "
+        "from, and its subject. Reply with the sentences only."
+    )
+    try:
+        response, _ = generate(prompt, client)
+        description = " ".join((response.text or "").split())[:400]
+    except Exception:
+        description = ""
+    return description or f"An excerpt from the document {source}."
+
+
+def with_context(chunk: dict[str, Any]) -> str:
+    """The text that gets embedded: document description + chunk, if there is one."""
+    return f"{chunk['context']}\n\n{chunk['text']}" if chunk.get("context") else chunk["text"]
+
+
 def index_pdf(
     pdf_path: Path,
     collection: chromadb.Collection,
     client: genai.Client,
     owner: str,
+    context: str | None = None,
 ) -> int:
-    """(Re)index one person's PDF without touching other files; returns its chunk count."""
-    chunks = chunk_documents(load_pdf_pages(pdf_path))
+    """(Re)index one person's PDF without touching other files; returns its chunk count.
+
+    With CONTEXTUAL on, every chunk is embedded with a short description of
+    the whole document in front (written once, or passed in as `context`).
+    """
+    pages = load_pdf_pages(pdf_path)
+    chunks = chunk_documents(pages)
+    if CONTEXTUAL and context is None:
+        context = describe_document(pages, client)
     for chunk in chunks:
         chunk["owner"] = owner
+        if CONTEXTUAL:
+            chunk["context"] = context
     stored_ids = set(collection.get(where=one_file(owner, pdf_path.name), include=[])["ids"])
 
     # an older upload with the same name
@@ -569,15 +620,17 @@ def add_missing_chunks(
     # store each batch right away so a crash doesn't lose finished batches
     for start in range(0, len(missing), EMBED_BATCH_SIZE):
         batch = missing[start:start + EMBED_BATCH_SIZE]
-        vectors = embed_with_retry([chunk["text"] for _, chunk in batch], client)
+        vectors = embed_with_retry([with_context(chunk) for _, chunk in batch], client)
         collection.upsert(
             ids=[chunk_id for chunk_id, _ in batch],
             embeddings=vectors,
             documents=[chunk["text"] for _, chunk in batch],
             metadatas=[
                 {"source": chunk["source"], "page": chunk["page"]}
-                # website uploads also record whose file it is
+                # website uploads also record whose file it is, and the
+                # document description used for contextual retrieval
                 | ({"owner": chunk["owner"]} if chunk.get("owner") else {})
+                | ({"context": chunk["context"]} if chunk.get("context") else {})
                 for _, chunk in batch
             ],
         )
@@ -589,7 +642,7 @@ def add_missing_chunks(
 # --- Retrieval ---
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
-    """dot(a, b) / (|a| * |b|). Search uses Chroma now; see verify_chroma.py."""
+    """dot(a, b) / (|a| * |b|): for chunks that hybrid search finds by keywords only."""
     if len(a) != len(b):
         raise ValueError("Vectors must have the same length")
 
@@ -603,23 +656,13 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     return dot_product / (magnitude_a * magnitude_b)
 
 
-def retrieve(
-    question: str,
-    collection: chromadb.Collection,
-    client: genai.Client,
-    top_k: int = TOP_K,
-) -> list[dict[str, Any]]:
-    """Top-k chunks for a question, best first, with a similarity score."""
-    return search(collection, get_embedding(question, client), top_k)
-
-
 def search(
     collection: chromadb.Collection,
     query_embedding: list[float],
     top_k: int = TOP_K,
     owner: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Like retrieve(), but for a question that is already embedded.
+    """Vector search: the top-k chunks closest in meaning to an embedded question.
 
     With an owner, only that person's chunks are searched (website users).
     """
@@ -636,17 +679,166 @@ def search(
     # one inner list per query; we sent one query
     return [
         {
+            "id": chunk_id,
             "text": text,
             "source": metadata["source"],
             "page": metadata["page"],
             "score": 1 - distance,
         }
-        for text, metadata, distance in zip(
+        for chunk_id, text, metadata, distance in zip(
+            results["ids"][0],
             results["documents"][0],
             results["metadatas"][0],
             results["distances"][0],
         )
     ]
+
+
+# --- Keyword search (BM25) and hybrid search ---
+
+# very common words carry no meaning for keyword matching
+STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from has have how i if in is it its my "
+    "of on or that the this to was what when where which who why will with you your".split()
+)
+
+
+def keyword_tokens(text: str) -> list[str]:
+    """'Re-use the PR.AA code' -> ['reuse', 'pr', 'aa', 'code'].
+
+    Lowercase words and numbers; a word split by a hyphen at a line break
+    ('fo- cus' in a two-column PDF) is joined back together.
+    """
+    text = re.sub(r"(\w)-\s+(\w)", r"\1\2", text.lower())
+    return [token for token in re.findall(r"[a-z0-9]+", text) if token not in STOPWORDS]
+
+
+class KeywordIndex:
+    """BM25 keyword search over a fixed list of texts, prepared once.
+
+    A query word counts more if it is rare across the texts (idf), repeating it
+    in one text helps less and less (k1), and long texts are evened out against
+    short ones (b).
+    """
+
+    def __init__(self, documents: list[str], k1: float = 1.5, b: float = 0.75):
+        self.k1, self.b = k1, b
+        self.counts = [Counter(keyword_tokens(document)) for document in documents]
+        self.lengths = [sum(counts.values()) for counts in self.counts]
+        self.average_length = (sum(self.lengths) / len(self.lengths) or 1) if self.lengths else 1
+        frequency = Counter(token for counts in self.counts for token in counts)
+        total = len(self.counts)
+        self.idf = {token: math.log(1 + (total - df + 0.5) / (df + 0.5)) for token, df in frequency.items()}
+
+    def rank(self, query: str) -> list[tuple[int, float]]:
+        """[(text index, score)], best first; texts sharing no query word are left out."""
+        query_tokens = set(keyword_tokens(query)) & self.idf.keys()
+        scores = []
+        for index, counts in enumerate(self.counts):
+            score = 0.0
+            for token in query_tokens & counts.keys():
+                tf = counts[token]
+                norm = 1 - self.b + self.b * self.lengths[index] / self.average_length
+                score += self.idf[token] * tf * (self.k1 + 1) / (tf + self.k1 * norm)
+            if score > 0:
+                scores.append((index, score))
+        return sorted(scores, key=lambda pair: pair[1], reverse=True)
+
+
+def bm25_rank(query: str, documents: list[str]) -> list[tuple[int, float]]:
+    return KeywordIndex(documents).rank(query)
+
+
+# one prepared keyword index per (collection, owner): rebuilt only when the
+# chunk IDs change (they include a hash of each chunk's text)
+_keyword_indexes: dict[tuple, tuple[str, dict[str, Any], KeywordIndex]] = {}
+
+
+def keyword_index(
+    collection: chromadb.Collection, owner: str | None, use_context: bool,
+) -> tuple[dict[str, Any], KeywordIndex]:
+    where = {"owner": owner} if owner else None
+    ids = collection.get(where=where, include=[])["ids"]
+    version = hashlib.sha1("|".join(sorted(ids)).encode("utf-8")).hexdigest()
+    key = (collection.name, owner, use_context)
+    cached = _keyword_indexes.get(key)
+    if cached is None or cached[0] != version:
+        stored = collection.get(where=where, include=["documents", "metadatas"])
+        # keyword search also sees the document description (contextual BM25)
+        texts = [
+            f"{metadata.get('context', '')} {document}" if use_context else document
+            for document, metadata in zip(stored["documents"], stored["metadatas"])
+        ]
+        cached = (version, stored, KeywordIndex(texts))
+        _keyword_indexes[key] = cached
+    return cached[1], cached[2]
+
+
+def hybrid_search(
+    collection: chromadb.Collection,
+    question: str,
+    query_embedding: list[float],
+    top_k: int = TOP_K,
+    owner: str | None = None,
+    use_context: bool = True,
+) -> list[dict[str, Any]]:
+    """Vector search, nudged by keyword (BM25) matches.
+
+    final score = cosine similarity + KEYWORD_BOOST * (keyword score / best keyword score)
+
+    When keyword search is unsure, many chunks score about the same, all get
+    about the same nudge, and the vector order stays. When one chunk clearly
+    wins on keywords (an exact code, name or number), it moves up. (Reciprocal
+    Rank Fusion was tried first and measured worse: it gave every weak keyword
+    match a full vote. See experiments.md.)
+
+    Every result keeps its plain cosine similarity as "score", so the "docs
+    don't cover this" threshold works as before.
+    """
+    vector_hits = search(collection, query_embedding, top_k=SEARCH_DEPTH, owner=owner)
+    stored, index = keyword_index(collection, owner, use_context)
+    keyword_hits = index.rank(question)[:KEYWORD_DEPTH]
+
+    chunks: dict[str, dict[str, Any]] = {chunk["id"]: chunk for chunk in vector_hits}
+    keyword_strength: dict[str, float] = {}
+    keyword_only = []
+    for position, keyword_score in keyword_hits:
+        chunk_id = stored["ids"][position]
+        keyword_strength[chunk_id] = keyword_score / keyword_hits[0][1]  # best match = 1.0
+        if chunk_id not in chunks:
+            keyword_only.append(chunk_id)
+            chunks[chunk_id] = {
+                "id": chunk_id,
+                "text": stored["documents"][position],
+                "source": stored["metadatas"][position]["source"],
+                "page": stored["metadatas"][position]["page"],
+            }
+
+    # chunks found only by keywords still need their cosine similarity
+    if keyword_only:
+        extra = collection.get(ids=keyword_only, include=["embeddings"])
+        for chunk_id, vector in zip(extra["ids"], extra["embeddings"]):
+            chunks[chunk_id]["score"] = cosine_similarity(query_embedding, list(vector))
+
+    combined = {
+        chunk_id: chunk["score"] + KEYWORD_BOOST * keyword_strength.get(chunk_id, 0.0)
+        for chunk_id, chunk in chunks.items()
+    }
+    best = sorted(combined, key=combined.get, reverse=True)[:top_k]
+    return [chunks[chunk_id] for chunk_id in best]
+
+
+def retrieve_chunks(
+    collection: chromadb.Collection,
+    question: str,
+    query_embedding: list[float],
+    top_k: int = TOP_K,
+    owner: str | None = None,
+) -> list[dict[str, Any]]:
+    """The search the assistant uses: hybrid by default, or vector only."""
+    if RETRIEVAL == "vector":
+        return search(collection, query_embedding, top_k=top_k, owner=owner)
+    return hybrid_search(collection, question, query_embedding, top_k=top_k, owner=owner)
 
 
 def build_rag_prompt(
@@ -766,10 +958,10 @@ def ask(
             step.update(output={"dimensions": len(query_embedding)})
 
         with langfuse.start_as_current_observation(
-            name="vector-search", as_type="retriever", input=question,
-            metadata={"collection": collection.name, "top_k": TOP_K},
+            name="retrieve", as_type="retriever", input=question,
+            metadata={"collection": collection.name, "top_k": TOP_K, "method": RETRIEVAL},
         ) as step:
-            top_chunks = search(collection, query_embedding, owner=owner)
+            top_chunks = retrieve_chunks(collection, question, query_embedding, owner=owner)
             step.update(output=[
                 {
                     "source": chunk["source"],
@@ -780,7 +972,8 @@ def ask(
                 for chunk in top_chunks
             ])
 
-        best_score = top_chunks[0]["score"] if top_chunks else 0.0
+        # hybrid order isn't by similarity, so take the highest one found
+        best_score = max((chunk["score"] for chunk in top_chunks), default=0.0)
         with langfuse.start_as_current_observation(
             name="relevance-check", as_type="guardrail",
             input={"best_score": round(best_score, 4), "min_score": MIN_SCORE},
